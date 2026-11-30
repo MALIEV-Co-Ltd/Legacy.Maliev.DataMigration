@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 
 namespace Legacy.Maliev.DataMigration.Tests;
@@ -68,8 +69,8 @@ public sealed class RemotePostgreSqlHostFixture : IAsyncLifetime
                 parameters.HostConfig.MemorySwap = 384L * 1024 * 1024;
                 parameters.HostConfig.NanoCPUs = 500000000;
             })
-            .WithResourceMapping(Encoding.UTF8.GetBytes(Tls.Server.ExportCertificatePem()), "/tmp/host-test.crt")
-            .WithResourceMapping(Encoding.UTF8.GetBytes(key.ExportPkcs8PrivateKeyPem()), "/tmp/host-test.key")
+            .WithResourceMapping(Encoding.UTF8.GetBytes(Tls.Server.ExportCertificatePem()), FilePath.Of("/tmp/host-test.crt"))
+            .WithResourceMapping(Encoding.UTF8.GetBytes(key.ExportPkcs8PrivateKeyPem()), FilePath.Of("/tmp/host-test.key"))
             .WithEntrypoint("/bin/sh", "-c")
             .WithCommand(new OverwriteEnumerable<string>(["chown postgres:postgres /tmp/host-test.key; chmod 600 /tmp/host-test.key; exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/host-test.crt -c ssl_key_file=/tmp/host-test.key"]))
             .Build();
