@@ -1,0 +1,78 @@
+name: DataMigration historical Auth dependency servicing diagnostic (no DB)
+on:
+  pull_request:
+    branches: [codex/datamigration-security-diagnostic-base-20261223]
+permissions:
+  contents: read
+jobs:
+  owner-proof-no-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LEGACY_DEPLOY_ENABLED: 'false'
+    steps:
+      - name: Checkout immutable DataMigration candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f20641ba033dc286d873ed33f2de6653eafdb406
+          persist-credentials: false
+      - name: Setup original SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.402
+      - name: Checkout unchanged historical Accounting
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MALIEV-Co-Ltd/Legacy.Maliev.AccountingService
+          ref: 1913979fa67e1d5864d1469ac1e9e768548af4ba
+          path: TestResults/.dependencies/consumer-owner-ef/Legacy.Maliev.AccountingService
+          persist-credentials: false
+      - name: Checkout historical Auth direct-child security candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MALIEV-Co-Ltd/Legacy.Maliev.AuthService
+          ref: db6c03d6023aca6738c90c1b6fd052304beb2859
+          fetch-depth: 2
+          path: TestResults/.dependencies/consumer-owner-ef/Legacy.Maliev.AuthService
+          persist-credentials: false
+      - name: Verify exact trusted predecessor and single package-line change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f20641ba033dc286d873ed33f2de6653eafdb406"
+          deps="$PWD/TestResults/.dependencies/consumer-owner-ef"
+          a="$deps/Legacy.Maliev.AuthService"
+          b="$deps/Legacy.Maliev.AccountingService"
+          test "$(git -C "$a" rev-parse HEAD)" = db6c03d6023aca6738c90c1b6fd052304beb2859
+          test "$(git -C "$a" rev-parse HEAD^)" = 51afbbd6e2829382a3431338abedccf339de33b1
+          test "$(git -C "$b" rev-parse HEAD)" = 1913979fa67e1d5864d1469ac1e9e768548af4ba
+          test -z "$(git -C "$a" status --porcelain)"
+          test -z "$(git -C "$b" status --porcelain)"
+          p=Legacy.Maliev.AuthService.Infrastructure/Legacy.Maliev.AuthService.Infrastructure.csproj
+          test "$(git -C "$a" diff --name-only HEAD^ HEAD)" = "$p"
+          test "$(git -C "$a" diff --numstat HEAD^ HEAD)" = "$(printf '1\t0\t%s' "$p")"
+          git -C "$a" show HEAD^:"$p" > "$RUNNER_TEMP/auth-original.csproj"
+          python3 -B - "$a/$p" "$RUNNER_TEMP/auth-original.csproj" <<'PY'
+          import pathlib, sys
+          current, original = (pathlib.Path(p).read_bytes() for p in sys.argv[1:])
+          addition = b'    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />\n'
+          if current.count(addition) != 1 or current.replace(addition, b'') != original:
+              raise SystemExit("Historical owner source not exact package-only successor")
+          PY
+          printf 'root = true\n' > "$deps/.editorconfig"
+      - name: Build exact existing proof tool without running it or migrating a database
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$PWD/TestResults/.dependencies/consumer-owner-ef"
+          dotnet build tools/ConsumerOwnerMigrationProof/ConsumerOwnerMigrationProof.csproj -c Release --nologo -warnaserror -p:TreatWarningsAsErrors=true -p:UseSharedCompilation=false "-p:OwnerAccountingRoot=$deps/Legacy.Maliev.AccountingService" "-p:OwnerAuthRoot=$deps/Legacy.Maliev.AuthService"
+          test -f tools/ConsumerOwnerMigrationProof/bin/Release/net10.0/ConsumerOwnerMigrationProof.dll
+          python3 -B - "$deps/Legacy.Maliev.AuthService/Legacy.Maliev.AuthService.Infrastructure/obj/project.assets.json" tools/ConsumerOwnerMigrationProof/obj/project.assets.json <<'PY'
+          import json, pathlib, sys
+          for p in sys.argv[1:]:
+              doc=json.loads(pathlib.Path(p).read_text())
+              actual={k for k in doc['libraries'] if k.lower().startswith('microsoft.bcl.cryptography/')}
+              if actual != {'Microsoft.Bcl.Cryptography/10.0.16'}:
+                  raise SystemExit("Wrong BCL package: "+str(actual))
+          print("Exact security-serviced no-database proof build passed; not admission")
+          PY
